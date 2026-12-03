@@ -6,6 +6,7 @@
       let
         master-pkgs = import inputs.nixpkgs-master {
           localSystem = final.stdenv.hostPlatform;
+          config.allowUnfree = true;
         };
       in
       {
