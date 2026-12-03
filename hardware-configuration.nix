@@ -8,7 +8,13 @@
   pkgs,
   ...
 }:
-
+let
+  edidHex = builtins.readFile (
+    pkgs.runCommand "sony-edid-hex" { } ''
+      od -An -tx1 -v ${./edid_sony_420.bin} | tr -d ' \n' > $out
+    ''
+  );
+in
 {
   imports = [
     (modulesPath + "/installer/scan/not-detected.nix")
@@ -66,6 +72,11 @@
     # consumer AMD cards.
     # While not exactly 1-to-1 amdgpu.user_queue may also provide this benefit.
     # "amdgpu.mcbp=1"
+
+    # "drm.edid_firmware=HDMI-A-1:edid/sony_420.bin"
+    "video=HDMI-A-1:e"
+    "nvidia_modeset.config_file=/etc/nvidia/modeset.conf"
+    "nvidia_modeset.hdmi_deepcolor=0"
   ];
 
   # NOTE: If you use update PCI address and display output below.
@@ -133,6 +144,29 @@
     # Note: nvidia-settings has limited functionality on Wayland
     nvidiaSettings = true;
   };
+
+  hardware.display.edid.packages = [
+    (pkgs.runCommand "sony-420-edid" { } ''
+      mkdir -p $out/lib/firmware/edid
+      cp ${./edid_sony_420.bin} $out/lib/firmware/edid/sony_420.bin
+    '')
+  ];
+
+  environment.etc."nvidia/modeset.conf".text = ''
+    override.[0000:01:00.0].HDMI-0 = ${edidHex}
+    override.[0000:01:00.0].HDMI-1 = ${edidHex}
+    override.[0000:01:00.0].HDMI-2 = ${edidHex}
+    override.[0000:01:00.0].HDMI-3 = ${edidHex}
+  '';
+
+  # environment.etc."nvidia/modeset.conf".text = ''
+  #   override.[0000:01:00.0].HDMI-0 = /home/kasten/.config/nixos/edid_sony_420.bin
+  #   override.[0000:01:00.0].HDMI-1 = /home/kasten/.config/nixos/edid_sony_420.bin
+  # '';
+
+  boot.extraModprobeConfig = ''
+    options nvidia_modeset config_file=/etc/nvidia/modeset.conf hdmi_deepcolor=0
+  '';
 
   # Enables DHCP on each ethernet and wireless interface. In case of scripted networking
   # (the default) this is the recommended approach. When using systemd-networkd it's
