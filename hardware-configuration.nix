@@ -32,19 +32,22 @@
   boot.extraModulePackages = [ ];
 
   boot.kernelParams = [
+    # Don't auto reboot if the kernel panics, this might let you get more info.
+    "panic=0"
+
     # Work around for amdgpu flicker on 7900 XT(X) cards on kernel 7.3, tested up to 7.3.4
     #   Issue is most noticeable with 4k@120hz
     # This keeps sub-viewport disabled to avoid this issue.
     # Follow this thread for updates on the issue:
     # https://lore.kernel.org/all/CADnq5_NuQEvx8OpyPOuXgtzQB67jgaNtwW85X70UraOLaF=M=A@mail.gmail.com/
-    "amdgpu.dcdebugmask=0x20000"
+    # "amdgpu.dcdebugmask=0x20000"
 
     # Enable HDMI 2.1 support in kernel 7.3
     # "amdgpu.dcfeaturemask=0x400"
 
     # Possibly fixes some GPU stall issues, trade off is there might be more CPU usage.
     # https://gitlab.freedesktop.org/drm/amd/-/work_items/226#note_308665
-    "amdgpu.vm_update_mode=3"
+    # "amdgpu.vm_update_mode=3"
 
     # Allows user-space to directly add draw calls to the GPU, without going through the kernel
     # This should lower CPU usage and normally leads to better 1% lowers, but very app depended.
@@ -65,34 +68,36 @@
     # "amdgpu.mcbp=1"
   ];
 
+  # NOTE: If you use update PCI address and display output below.
+  # For AMD GPU Only
   # Set to PIXEL_ENCODING_YCBCR420 to support 4K@120hz with my DP1.4 to HDMI 2.1 adapter.
-  systemd.services.amdgpu-force-yuv420 = {
-    description = "Force YCbCr 4:2:0 pixel format on DP-1";
-    after = [ "sys-kernel-debug.mount" ];
-    wants = [ "sys-kernel-debug.mount" ];
-    before = [ "display-manager.service" ];
-    wantedBy = [ "multi-user.target" ];
-    path = [ pkgs.coreutils ];
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-    };
-    script = ''
-      dir="/sys/kernel/debug/dri/0000:03:00.0/DP-1"
-      for _ in $(seq 1 50); do
-        [ -e "$dir/force_yuv_pixel_format" ] && break
-        sleep 0.1
-      done
+  # systemd.services.amdgpu-force-yuv420 = {
+  #   description = "Force YCbCr 4:2:0 pixel format on DP-1";
+  #   after = [ "sys-kernel-debug.mount" ];
+  #   wants = [ "sys-kernel-debug.mount" ];
+  #   before = [ "display-manager.service" ];
+  #   wantedBy = [ "multi-user.target" ];
+  #   path = [ pkgs.coreutils ];
+  #   serviceConfig = {
+  #     Type = "oneshot";
+  #     RemainAfterExit = true;
+  #   };
+  #   script = ''
+  #     dir="/sys/kernel/debug/dri/0000:03:00.0/DP-1"
+  #     for _ in $(seq 1 50); do
+  #       [ -e "$dir/force_yuv_pixel_format" ] && break
+  #       sleep 0.1
+  #     done
 
-      if [ ! -e "$dir/force_yuv_pixel_format" ]; then
-        echo "Timed out waiting for $dir/force_yuv_pixel_format" >&2
-        exit 1
-      fi
+  #     if [ ! -e "$dir/force_yuv_pixel_format" ]; then
+  #       echo "Timed out waiting for $dir/force_yuv_pixel_format" >&2
+  #       exit 1
+  #     fi
 
-      echo 4 > "$dir/force_yuv_pixel_format"
-      echo 1 > "$dir/trigger_hotplug"
-    '';
-  };
+  #     echo 4 > "$dir/force_yuv_pixel_format"
+  #     echo 1 > "$dir/trigger_hotplug"
+  #   '';
+  # };
 
   fileSystems."/" = {
     device = "/dev/disk/by-uuid/29c5f8aa-de53-4041-9c04-a03e7ab8cb2f";
@@ -111,6 +116,23 @@
   swapDevices = [
     { device = "/dev/disk/by-uuid/fa3b0757-873d-49ff-befa-f5734251a79c"; }
   ];
+
+  # Disable open source nouveau, performance is not good, on a Nvidia GTX 1080 at least
+  boot.blacklistedKernelModules = [ "nuuveau" ];
+  # NOTE: even if Wayland is used this line is required to the official closed-source Nvidia driver.
+  services.xserver.videoDrivers = [ "nvidia" ];
+  hardware.nvidia = {
+    # Required for Wayland (enables nvidia-drm.modeset=1)
+    modesetting.enable = true;
+    # Required for Pascal (GTX 10-series is not supported by open kernel modules)
+    open = false;
+    # Final driver branch supporting GTX 1080 (includes explicit sync for Wayland)
+    branch = "legacy_580";
+    # Prevents VRAM corruption and black screens after suspend/resume on Wayland
+    powerManagement.enable = true;
+    # Note: nvidia-settings has limited functionality on Wayland
+    nvidiaSettings = true;
+  };
 
   # Enables DHCP on each ethernet and wireless interface. In case of scripted networking
   # (the default) this is the recommended approach. When using systemd-networkd it's
