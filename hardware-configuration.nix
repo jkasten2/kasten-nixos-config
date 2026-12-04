@@ -6,13 +6,83 @@
   lib,
   modulesPath,
   pkgs,
+  inputs,
   ...
 }:
+let
+  pkgsNvidia = import inputs.nixpkgs-nvidia {
+    inherit (pkgs.stdenv.hostPlatform) system;
+    config.allowUnfree = true;
+    config.nvidia.acceptLicense = true;
+  };
 
+  nvidia550 =
+    (kernelPackages66.nvidiaPackages.mkDriver {
+      version = "550.163.01";
+      sha256_64bit = "sha256-74FJ9bNFlUYBRen7+C08ku5Gc1uFYGeqlIh7l1yrmi4=";
+      sha256_aarch64 = "sha256-fYji1Y2vJc5t6dkqbh4AC/fuAswiIvlj2cXX4NmBunw=";
+      openSha256 = null;
+      # Replace both placeholders with the `got: sha256-...` values Nix prints on the first build
+      settingsSha256 = "sha256-fYji1Y2vJc5t6dkqbh4AC/fuAswiIvlj2cXX4NmBunw=";
+      persistencedSha256 = "sha256-fYji1Y2vJc5t6dkqbh4AC/fuAswiIvlj2cXX4NmBunw=";
+    }).overrideAttrs
+      (old: {
+        passthru = (old.passthru or { }) // {
+          mod = nvidia550;
+        };
+      });
+
+  # Backfill kernel passthru attributes expected by NixOS 26.11 modules
+  kernelPackages66 = pkgsNvidia.linuxPackages_6_6.extend (
+    self: super: {
+      kernel = super.kernel.overrideAttrs (old: {
+        passthru = (old.passthru or { }) // {
+          buildDTBs = false;
+          target = "bzImage";
+        };
+      });
+    }
+  );
+
+  # Satisfies NixOS 26.11's aggregateModules expecting modules.cer and *.ko.cer files
+  dummyModulesCer =
+    let
+      otherModules = lib.filter (p: !(p.isDummyModulesCer or false)) config.boot.extraModulePackages;
+      allModuleOutputs = lib.concatMap (p: map (o: p.${o}) (p.outputs or [ "out" ])) (
+        [ nvidia550 ] ++ otherModules
+      );
+      modVer = kernelPackages66.kernel.modDirVersion;
+    in
+    (pkgs.runCommand "dummy-modules-cer" { } ''
+      mkdir -p "$out/lib/modules/${modVer}"
+      touch "$out/lib/modules/${modVer}/modules.cer"
+      for pkg in ${lib.escapeShellArgs allModuleOutputs}; do
+        if [ -d "$pkg/lib/modules" ]; then
+          (
+            cd "$pkg/lib/modules"
+            find -L . \( -name '*.ko' -o -name '*.ko.*' \) | while read -r ko; do
+              base="$ko"
+              for ext in .xz .zst .gz .bz2; do
+                base="''${base%$ext}"
+              done
+              mkdir -p "$out/lib/modules/$(dirname "$base")"
+              touch "$out/lib/modules/$base.cer"
+            done
+          )
+        fi
+      done
+    '')
+    // {
+      isDummyModulesCer = true;
+    };
+in
 {
   imports = [
     (modulesPath + "/installer/scan/not-detected.nix")
   ];
+
+  boot.kernelPackages = kernelPackages66;
+  hardware.deviceTree.enable = false;
 
   boot.initrd.availableKernelModules = [
     "nvme"
@@ -29,8 +99,7 @@
     "btusb"
     "bluetooth"
   ];
-  boot.extraModulePackages = [ ];
-
+  boot.extraModulePackages = [ dummyModulesCer ];
   boot.kernelParams = [
     # Don't auto reboot if the kernel panics, this might let you get more info.
     "panic=0"
@@ -66,6 +135,7 @@
     # consumer AMD cards.
     # While not exactly 1-to-1 amdgpu.user_queue may also provide this benefit.
     # "amdgpu.mcbp=1"
+    "nvidia-drm.fbdev=0"
   ];
 
   # NOTE: If you use update PCI address and display output below.
@@ -117,6 +187,8 @@
     { device = "/dev/disk/by-uuid/fa3b0757-873d-49ff-befa-f5734251a79c"; }
   ];
 
+  nixpkgs.config.nvidia.acceptLicense = true;
+
   # Disable open source nouveau, performance is not good, on a Nvidia GTX 1080 at least
   boot.blacklistedKernelModules = [ "nuuveau" ];
   # NOTE: even if Wayland is used this line is required to the official closed-source Nvidia driver.
@@ -126,12 +198,19 @@
     modesetting.enable = true;
     # Required for Pascal (GTX 10-series is not supported by open kernel modules)
     open = false;
-    # Final driver branch supporting GTX 1080 (includes explicit sync for Wayland)
-    branch = "legacy_580";
+    # Apply -std=gnu17 to both the driver package and its split kernel-modules derivation
+    package = nvidia550;
     # Prevents VRAM corruption and black screens after suspend/resume on Wayland
     powerManagement.enable = true;
     # Note: nvidia-settings has limited functionality on Wayland
     nvidiaSettings = true;
+  };
+  environment.sessionVariables = {
+    # Prevent stalled output activation / pageflips on NVIDIA 550 (pre-explicit-sync) with KWin 6.8
+    KWIN_DRM_NO_AMS = "1";
+    KWIN_FORCE_SW_CURSOR = "1";
+    __GL_GSYNC_ALLOWED = "0";
+    __GL_VRR_ALLOWED = "0";
   };
 
   # Enables DHCP on each ethernet and wireless interface. In case of scripted networking

@@ -4,6 +4,7 @@
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
     nixpkgs-master.url = "github:nixos/nixpkgs/master";
+    nixpkgs-nvidia.url = "github:NixOS/nixpkgs/nixos-25.05";
 
     lanzaboote = {
       url = "github:nix-community/lanzaboote/v1.2.0";
